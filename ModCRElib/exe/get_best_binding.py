@@ -184,6 +184,18 @@ def get_threads_with_best_binding(binding,delta,standard,pwm_file,dna_sequence,p
         if chain.chaintype=="N": 
             dna_template_seq.append(chain.gapped_nucleotide_sequence())
     size = len(dna_template_seq[0])
+    # Keep the entire duplex when the template DNA is one fully paired helix.
+    template_basepairs = sorted(x3dna_obj.get_basepairs())
+    if (len(dna_template_seq) != 2 or any(len(seq) != size for seq in dna_template_seq)
+            or len(template_basepairs) != size
+            or len({x3dna_obj.get_basepair_helix(bp) for bp in template_basepairs}) != 1):
+        template_basepairs = None
+
+    def thread_model(model, sequence):
+        model_path = os.path.join(dummy_dir, "thread_model.pdb")
+        model.write(model_path, force=True)
+        model_x3dna = x3dna.get_x3dna_obj(model_path, dummy_dir)
+        return pdb2thread.pdb2thread(model, pdb_name, model_x3dna, input_dir, sequence, verbose)
     if verbose:sys.stdout.write("\t-- DNA template (%3d)  : %s\n"%(size,dna_template_seq[0]))
     if verbose:sys.stdout.write("\t-- Found sequence (%3d): %s\n"%(len(found_sequence),found_sequence))
     if verbose:sys.stdout.write("\t-- Bind sequence (%3d) : %s\n"%(len(bind_sequence),bind_sequence))
@@ -199,7 +211,7 @@ def get_threads_with_best_binding(binding,delta,standard,pwm_file,dna_sequence,p
           raise ValueError(e)
        try:
           if verbose:sys.stdout.write("\t-- Make threaded object ...\n")
-          thread_objs = pdb2thread.pdb2thread(pdb_obj_new,pdb_name,x3dna_obj,input_dir,bind_sequence,verbose)
+          thread_objs = thread_model(pdb_obj_new, bind_sequence)
        except Exception as e:
           print(("Error: %s"%e))
           raise ValueError(e)
@@ -213,7 +225,7 @@ def get_threads_with_best_binding(binding,delta,standard,pwm_file,dna_sequence,p
           raise Exception("Failed to get potentials")
 
        # Prepare the starting sequences
-       max_score=0
+       max_score = float('-inf')
        start_position = start
        if start + size -1 <= len(dna_sequence):
            bind_sequence  = dna_sequence[start-1:start+size-1]
@@ -226,12 +238,14 @@ def get_threads_with_best_binding(binding,delta,standard,pwm_file,dna_sequence,p
        if verbose: sys.stdout.write("\t-- Calculate scores...\n")
        scr=scorer.score(potential=split_potential)
        # Loop to select DNA sequences and get best scoring sequence
-       for i in range(max(0,start-delta),min((start+delta),(len(dna_sequence)-size-1))):
+       first_start = max(0, start - 1 - delta)
+       last_start = min(start - 1 + delta, len(dna_sequence) - size)
+       for i in range(first_start, last_start + 1):
            test_sequence = dna_sequence[i:i+size]
            if has_methylation(dna_sequence) and not has_methylation(test_sequence): continue
            temp_sequence = test_sequence.upper().replace("X","C").replace("O","C").replace("J","G").replace("Q","G")
            try:
-               pdb_test      = model_dna.get_dna_model_pdb_obj(dummy_pdb_file,temp_sequence, x3dna_obj, interface_obj, interface_range=None, dummy_dir=dummy_dir)
+               pdb_test      = model_dna.get_dna_model_pdb_obj(dummy_pdb_file,temp_sequence, x3dna_obj, interface_obj, interface_range=template_basepairs, dummy_dir=dummy_dir)
            except Exception as e:
                print(("Error: %s"%e))
                raise ValueError(e)
@@ -275,19 +289,21 @@ def get_threads_with_best_binding(binding,delta,standard,pwm_file,dna_sequence,p
            if verbose: sys.stdout.write("\t\t-- Check score in [ %d - %d ] %f ...\n"%(i,i+size+1,test_score))
            if test_score > max_score:
               max_score      = test_score
-              start_position = i
+              start_position = i + 1
               bind_sequence  = test_sequence
               found_sequence = temp_sequence
+       if max_score == float('-inf'):
+           raise ValueError("No complete DNA window near the PWM hit could be scored")
        # Get the TEMPLATE and Threads
        if verbose: sys.stdout.write("\t-- Selected [ %d - %d ] %f ...\n"%(start_position,start_position+size+1,max_score))
        if verbose: sys.stdout.write("\t-- Selected sequence %s \n"%(bind_sequence))
        try:
-          pdb_obj_new = model_dna.get_dna_model_pdb_obj(pdb_file,found_sequence, x3dna_obj, interface_obj, interface_range=None, dummy_dir=dummy_dir)
+          pdb_obj_new = model_dna.get_dna_model_pdb_obj(pdb_file,found_sequence, x3dna_obj, interface_obj, interface_range=template_basepairs, dummy_dir=dummy_dir)
        except Exception as e:
           print(("Error: %s"%e))
           raise Exception("Failed to model DNA ",e)
        try:
-          thread_objs = pdb2thread.pdb2thread(pdb_obj_new,pdb_name,x3dna_obj,input_dir,bind_sequence,verbose)
+          thread_objs = thread_model(pdb_obj_new, bind_sequence)
        except Exception as e:
           print(("Error: %s"%e))
           raise Exception("Failed to get threads ",e)

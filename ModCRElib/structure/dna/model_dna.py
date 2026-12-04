@@ -85,11 +85,11 @@ def get_dna_model_pdb_obj(pdb_file, dna_sequence, x3dna_obj, interface_obj, inte
     # Get nucleotides #
     nucleotides = list(dna_sequence)
     # For each interface basepair... #
-    if  interface_obj.get_interface_basepairs() is not None:
-        interface_range=interface_obj.get_interface_basepairs()
-    elif interface_range is None:
-        sys.stdout.write("[WARNING] No DNA interface to model or unrecognized DNA molecule. Original DNA is preserved\n")
-        return PDB(pdb_file)
+    if interface_range is None:
+        interface_range = interface_obj.get_interface_basepairs()
+        if interface_range is None:
+            sys.stdout.write("[WARNING] No DNA interface to model or unrecognized DNA molecule. Original DNA is preserved\n")
+            return PDB(pdb_file)
     for basepair in interface_range:
       if len(nucleotides)>0:
         # Initialize #
